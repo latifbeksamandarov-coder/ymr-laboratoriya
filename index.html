@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <title>YMR Laboratoriyasi - Leybold P6.5.3.1</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #0d1117; font-family: 'Segoe UI', Tahoma, sans-serif; }
+        #ui-panel {
+            position: absolute; top: 15px; right: 15px; width: 300px;
+            background: rgba(13, 17, 23, 0.85); color: #c9d1d9; padding: 20px;
+            border-radius: 8px; border: 1px solid #30363d; backdrop-filter: blur(8px);
+            pointer-events: none;
+        }
+        #status-box { 
+            margin-top: 15px; padding: 12px; text-align: center; 
+            font-weight: bold; border-radius: 6px; background: #21262d; border: 1px solid #30363d;
+        }
+        #cursor-aim {
+            position: absolute; top: 50%; left: 50%; width: 6px; height: 6px;
+            background: rgba(255,255,255,0.5); border-radius: 50%; transform: translate(-50%, -50%);
+            pointer-events: none; z-index: 100;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="cursor-aim"></div>
+    <div id="ui-panel">
+        <div id="status-box" style="color:#e3b341">KUTILMOQDA...<br><span style="font-size:12px; font-weight:normal" id="substance-label">Modda yo'q</span></div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/fflate@0.7.4/lib/browser.module.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/FBXLoader.js"></script>
+
+    <script>
+        // --- 1. SAHNA VA KAMERA ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x1a1c23);
+        const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, 1.8, 3.5);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.target.set(0, 1.2, 0);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(2, 5, 3);
+        dirLight.castShadow = true;
+        scene.add(dirLight);
+
+        // --- 2. XONA VA STOL ---
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshStandardMaterial({ color: 0x222222 }));
+        floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
+        scene.add(floor);
+
+        const tableTop = new THREE.Mesh(new THREE.BoxGeometry(6, 0.1, 3.5), new THREE.MeshStandardMaterial({ color: 0xbdc3c7 }));
+        tableTop.position.set(0, 0.8, 0); tableTop.receiveShadow = true; tableTop.castShadow = true;
+        scene.add(tableTop);
+
+        const interactables = [];
+
+        // --- 3. TOK MANBAI (Sodda model) ---
+        const powerSupply = new THREE.Group();
+        powerSupply.position.set(1.9, 1.15, -0.2); 
+        scene.add(powerSupply);
+        const psBox = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.6, 0.8), new THREE.MeshStandardMaterial({ color: 0xe0e6ed }));
+        powerSupply.add(psBox);
+
+        // --- 4. OSSILLOGRAF (FBX MODEL INTEGRATSIYASI) ---
+        const oscGroup = new THREE.Group();
+        oscGroup.position.set(-2.2, 0.85, -0.2); 
+        oscGroup.rotation.y = 0.3;
+        scene.add(oscGroup);
+
+        // Ekran uchun Canvas yaratish
+        const oCanvas = document.createElement('canvas'); oCanvas.width = 512; oCanvas.height = 384;
+        const oCtx = oCanvas.getContext('2d');
+        const oTex = new THREE.CanvasTexture(oCanvas);
+        const oScreen = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.65, 0.48), 
+            new THREE.MeshBasicMaterial({ map: oTex })
+        );
+
+        // FBX Yuklovchi
+        const fbxLoader = new THREE.FBXLoader();
+        fbxLoader.load('Oscilloscope (1).fbx', function (object) {
+            // Model o'lchamini sozlash (FBX ko'pincha juda katta bo'ladi)
+            object.scale.set(0.005, 0.005, 0.005); 
+            object.traverse(function (child) {
+                if (child.isMesh) {
+                    child.castShadow = true;
+                    child.receiveShadow = true;
+                }
+            });
+            oscGroup.add(object);
+            
+            // Ekranni model yuzasiga moslab joylashtirish
+            oScreen.position.set(0, 0.35, 0.41); 
+            oscGroup.add(oScreen);
+            
+            console.log("Ossillograf modeli yuklandi.");
+        }, (xhr) => {
+            console.log((xhr.loaded / xhr.total * 100) + '% yuklandi');
+        }, (error) => {
+            console.error("Model yuklashda xatolik:", error);
+        });
+
+        // --- 5. INTERAKTIV FUNKSIYALAR VA ANIMATSIYA ---
+        let time = 0;
+        let isPowerOn = true; // Sinov uchun yoqilgan holatda
+
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // Ossillograf ekranini chizish
+            oCtx.fillStyle = '#021a11';
+            oCtx.fillRect(0, 0, 512, 384);
+            
+            if(isPowerOn) {
+                oCtx.strokeStyle = '#00ff66';
+                oCtx.lineWidth = 3;
+                oCtx.beginPath();
+                for(let x=0; x<512; x++) {
+                    let y = 192 + Math.sin(x * 0.05 + time) * 40;
+                    if(x === 0) oCtx.moveTo(x, y); else oCtx.lineTo(x, y);
+                }
+                oCtx.stroke();
+            }
+            oTex.needsUpdate = true;
+            time += 0.1;
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html><!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <title>YMR Laboratoriyasi - Leybold P6.5.3.1</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #0d1117; font-family: 'Segoe UI', Tahoma, sans-serif; }
+        #ui-panel {
+            position: absolute; top: 15px; right: 15px; width: 300px;
+            background: rgba(13, 17, 23, 0.85); color: #c9d1d9; padding: 20px;
+            border-radius: 8px; border: 1px solid #30363d; backdrop-filter: blur(8px);
+            pointer-events: none;
+        }
+        #status-box { 
+            margin-top: 15px; padding: 12px; text-align: center; 
+            font-weight: bold; border-radius: 6px; background: #21262d; border: 1px solid #30363d;
+        }
+        #cursor-aim {
+            position: absolute; top: 50%; left: 50%; width: 6px; height: 6px;
+            background: rgba(255,255,255,0.5); border-radius: 50%; transform: translate(-50%, -50%);
+            pointer-events: none; z-index: 100;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="cursor-aim"></div>
+    <div id="ui-panel">
+        <div id="status-box" style="color:#e3b341">KUTILMOQDA...<br><span style="font-size:12px; font-weight:normal" id="substance-label">Modda yo'q</span></div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/fflate@0.7.4/lib/browser.module.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/FBXLoader.js"></script>
+
+    <script>
+        // --- 1. SAHNA VA KAMERA ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x1a1c23);
+        const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, 1.8, 3.5);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.target.set(0, 1.2, 0);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(2, 5, 3);
+        dirLight.castShadow = true;
+        scene.add(dirLight);
+
+        // --- 2. XONA VA STOL ---
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshStandardMaterial({ color: 0x222222 }));
+        floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
+        scene.add(floor);
+
+        const tableTop = new THREE.Mesh(new THREE.BoxGeometry(6, 0.1, 3.5), new THREE.MeshStandardMaterial({ color: 0xbdc3c7 }));
+        tableTop.position.set(0, 0.8, 0); tableTop.receiveShadow = true; tableTop.castShadow = true;
+        scene.add(tableTop);
+
+        const interactables = [];
+
+        // --- 3. TOK MANBAI (Sodda model) ---
+        const powerSupply = new THREE.Group();
+        powerSupply.position.set(1.9, 1.15, -0.2); 
+        scene.add(powerSupply);
+        const psBox = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.6, 0.8), new THREE.MeshStandardMaterial({ color: 0xe0e6ed }));
+        powerSupply.add(psBox);
+
+        // --- 4. OSSILLOGRAF (FBX MODEL INTEGRATSIYASI) ---
+        const oscGroup = new THREE.Group();
+        oscGroup.position.set(-2.2, 0.85, -0.2); 
+        oscGroup.rotation.y = 0.3;
+        scene.add(oscGroup);
+
+        // Ekran uchun Canvas yaratish
+        const oCanvas = document.createElement('canvas'); oCanvas.width = 512; oCanvas.height = 384;
+        const oCtx = oCanvas.getContext('2d');
+        const oTex = new THREE.CanvasTexture(oCanvas);
+        const oScreen = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.65, 0.48), 
+            new THREE.MeshBasicMaterial({ map: oTex })
+        );
+
+        // FBX Yuklovchi
+        const fbxLoader = new THREE.FBXLoader();
+        fbxLoader.load('Oscilloscope (1).fbx', function (object) {
+            // Model o'lchamini sozlash (FBX ko'pincha juda katta bo'ladi)
+            object.scale.set(0.005, 0.005, 0.005); 
+            object.traverse(function (child) {
+                if (child.isMesh) {
+                    child.castShadow = true;
+                    child.receiveShadow = true;
+                }
+            });
+            oscGroup.add(object);
+            
+            // Ekranni model yuzasiga moslab joylashtirish
+            oScreen.position.set(0, 0.35, 0.41); 
+            oscGroup.add(oScreen);
+            
+            console.log("Ossillograf modeli yuklandi.");
+        }, (xhr) => {
+            console.log((xhr.loaded / xhr.total * 100) + '% yuklandi');
+        }, (error) => {
+            console.error("Model yuklashda xatolik:", error);
+        });
+
+        // --- 5. INTERAKTIV FUNKSIYALAR VA ANIMATSIYA ---
+        let time = 0;
+        let isPowerOn = true; // Sinov uchun yoqilgan holatda
+
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // Ossillograf ekranini chizish
+            oCtx.fillStyle = '#021a11';
+            oCtx.fillRect(0, 0, 512, 384);
+            
+            if(isPowerOn) {
+                oCtx.strokeStyle = '#00ff66';
+                oCtx.lineWidth = 3;
+                oCtx.beginPath();
+                for(let x=0; x<512; x++) {
+                    let y = 192 + Math.sin(x * 0.05 + time) * 40;
+                    if(x === 0) oCtx.moveTo(x, y); else oCtx.lineTo(x, y);
+                }
+                oCtx.stroke();
+            }
+            oTex.needsUpdate = true;
+            time += 0.1;
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
